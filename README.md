@@ -74,8 +74,9 @@ The merchant ID, and so the filename, defaults to
 `SYN-steady-warung_sembako-UMI-1.csv`.
 
 To change the set of merchants produced by `python generator.py`, edit the
-`merchants_to_generate` and `merchants_with_shock_to_generate` lists at the bottom of
-`generator.py`.
+`DEFAULT_MERCHANTS` and `DEFAULT_MERCHANTS_WITH_SHOCK` lists near the bottom of
+`generator.py`. The HTTP API serves the same lists as its presets, so a change shows up in
+both.
 
 ### Output format
 
@@ -108,6 +109,60 @@ which is how it would appear in a real QRIS history.
 The schema uses only fields from the public EMVCo Merchant-Presented QR specification and
 Indonesia's public QRIS implementation, never any company's internal schema. The reasoning is
 in `archetypes.md`.
+
+## HTTP API
+
+The generator is also available over HTTP, for the demo front end (`fe_credit_scoring_engine`)
+of the credit scoring engine.
+
+```bash
+make install        # once: creates .venv/ and installs requirements
+make api            # http://localhost:8001, interactive docs at http://localhost:8001/docs
+make test
+```
+
+Without `make`, from the repository root (Windows: `.venv\Scripts\...`):
+
+```bash
+python -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/uvicorn api.app:app --reload --port 8001
+```
+
+Use `VENV=<dir> make ...` to point the Makefile at a different virtual environment.
+
+| Method & path | Purpose |
+|---|---|
+| `GET /api/v1/health` | Liveness |
+| `GET /api/v1/catalog` | Every option for a custom merchant: archetypes, business types, scales, location types (with weekday/weekend multipliers), closure recoveries, defaults |
+| `GET /api/v1/presets` | The 10 default merchants (`DEFAULT_MERCHANTS` + `DEFAULT_MERCHANTS_WITH_SHOCK`), with stable ids such as `steady-warung_sembako-UMI-1` and `seasonal-fried_chicken_stall-UMI-3-shock` |
+| `POST /api/v1/datasets` | Generate a merchant: `{"preset_id": "..."}` or `{"params": {archetype, business_type, scale, location_type, days, start_date, seed, shock: {date, duration_days, recovery}}}`. Returns 201 with the dataset |
+| `GET /api/v1/datasets/{id}` | The dataset: `merchant_id`, `params`, `expected_eligible`, `summary`, `suggested_profile` |
+| `GET /api/v1/datasets/{id}/transactions?limit=20&offset=0` | A page of transaction rows, for a preview table |
+| `GET /api/v1/datasets/{id}/csv` | The CSV file (`<merchant_id>.csv`) |
+
+```bash
+curl -X POST http://localhost:8001/api/v1/datasets -H 'content-type: application/json' \
+     -d '{"preset_id": "steady-warung_sembako-UMI-1"}'
+```
+
+Notes:
+- `summary.suggested_as_of` is the last day of the generated **period**, not the last
+  transaction. Pass it to the engine as `as_of`; for a merchant that never reopened
+  (`recovery: none`) the data ends early, and the engine has to see that gap.
+- Invalid input returns 422, for example a closure on `event_based`, a closure date outside
+  the period, or an unknown archetype or scale. An unknown preset or dataset returns 404.
+- Generated files are kept on disk, one folder per dataset under `DATASET_DIR`, because
+  individual transactions are not reproducible from the seed (see Limitations). Preview and
+  download therefore always show the same rows. The index is held in memory and cleared
+  when the server restarts.
+- Display text (titles, descriptions, translations) belongs to the front end; the API returns
+  structured data only.
+
+| Environment variable | Default |
+|---|---|
+| `PORT` (Makefile only) | `8001` |
+| `CORS_ORIGINS` | `http://localhost:5173` (comma-separated) |
+| `DATASET_DIR` | a new OS temp directory per server start |
 
 ## How a merchant is generated
 
@@ -212,11 +267,14 @@ Shocks apply to continuous archetypes only, not to `event_based`. The default ru
 ## Project layout
 
 ```
-generator.py           archetype, scale and business configs; all generation functions; default run
+generator.py           archetype, scale and business configs; all generation functions; default merchants and run
 archetypes.md          design document: archetype reasoning, schema sources, open questions
 exploration.ipynb      notebooks used to develop and visually check the generator
 exploration_new.ipynb
 requirements.txt
+Makefile               install, api, test, generate
+api/                   HTTP API: app, catalog and presets, schemas, dataset store
+tests/                 API tests
 ```
 
 More detail on the reasoning behind each archetype and schema field:

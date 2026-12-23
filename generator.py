@@ -485,65 +485,36 @@ def generate_and_save_merchant(
 
     return filepath
 
+# Default merchants: one per archetype/business combination, plus three with a closure.
+# `python generator.py` writes these; the HTTP API (api/) exposes them as presets.
+_YEAR_2025 = dict(days=365, start_date="2025-01-01")
+
+DEFAULT_MERCHANTS: list[dict[str, Any]] = [
+    dict(archetype_name="steady",      business_type="warung_sembako",      merchant_business_scale="UMI", location_type="residential",     seed=1, **_YEAR_2025),
+    dict(archetype_name="steady",      business_type="coffee_shop",         merchant_business_scale="UKE", location_type="office_district", seed=2, **_YEAR_2025),
+    dict(archetype_name="growing",     business_type="coffee_shop",         merchant_business_scale="UME", location_type="attraction",      seed=3, **_YEAR_2025),
+    dict(archetype_name="declining",   business_type="photocopy_shop",      merchant_business_scale="UMI", location_type="market",          seed=4, **_YEAR_2025),
+    dict(archetype_name="volatile",    business_type="fried_chicken_stall", merchant_business_scale="UKE", location_type="residential",     seed=5, **_YEAR_2025),
+    dict(archetype_name="seasonal",    business_type="fried_chicken_stall", merchant_business_scale="UMI", location_type="residential",     seed=6, **_YEAR_2025),
+    dict(archetype_name="event_based", business_type="bazaar_vendor",       merchant_business_scale="UMI",                                  seed=7, **_YEAR_2025),
+]
+
+# Merchants with a shock event (e.g. fire, renovation, illness).
+DEFAULT_MERCHANTS_WITH_SHOCK: list[dict[str, Any]] = [
+    dict(archetype_name="steady",   business_type="warung_sembako",      merchant_business_scale="UMI", location_type="residential",     seed=1,
+         shock_date="2025-04-10", shock_duration_days=18, shock_recovery="full",    **_YEAR_2025),
+    dict(archetype_name="steady",   business_type="coffee_shop",         merchant_business_scale="UKE", location_type="office_district", seed=2,
+         shock_date="2025-07-11", shock_duration_days=7,  shock_recovery="partial", **_YEAR_2025),
+    dict(archetype_name="seasonal", business_type="fried_chicken_stall", merchant_business_scale="UMI", location_type="residential",     seed=3,
+         shock_date="2025-10-11", shock_duration_days=5,  shock_recovery="none",    **_YEAR_2025),
+]
+
+
 if __name__ == "__main__":
-
-    merchants_to_generate: list[dict[str, Any]] = [
-        dict(output_dir = "synthetic_merchants", archetype_name="steady",   business_type="warung_sembako",      merchant_business_scale="UMI", location_type="residential",     seed=1, days=365, start_date="2025-01-01"),
-        dict(output_dir = "synthetic_merchants", archetype_name="steady",   business_type="coffee_shop",         merchant_business_scale="UKE", location_type="office_district",  seed=2, days=365, start_date="2025-01-01"),
-        dict(output_dir = "synthetic_merchants", archetype_name="growing",  business_type="coffee_shop",         merchant_business_scale="UME", location_type="attraction",       seed=3, days=365, start_date="2025-01-01"),
-        dict(output_dir = "synthetic_merchants", archetype_name="declining",business_type="photocopy_shop",      merchant_business_scale="UMI", location_type="market",           seed=4, days=365, start_date="2025-01-01"),
-        dict(output_dir = "synthetic_merchants", archetype_name="volatile", business_type="fried_chicken_stall", merchant_business_scale="UKE", location_type="residential",      seed=5, days=365, start_date="2025-01-01"),
-        dict(output_dir = "synthetic_merchants", archetype_name="seasonal", business_type="fried_chicken_stall", merchant_business_scale="UMI", location_type="residential",      seed=6, days=365, start_date="2025-01-01"),
-        dict(output_dir = "synthetic_merchants", archetype_name="event_based", business_type="bazaar_vendor",    merchant_business_scale="UMI", seed=7, days=365, start_date="2025-01-01"),
-    ]
-
-    for config in merchants_to_generate:
-        path = generate_and_save_merchant(**config)
+    for config in DEFAULT_MERCHANTS:
+        path = generate_and_save_merchant(output_dir="synthetic_merchants", **config)
         print(f"Wrote {path}")
 
-    # generate and save merchant with shock event (e.g. fire)
-    merchants_with_shock_to_generate: list[dict[str, Any]] = [
-        dict(
-            output_dir="synthetic_merchants_with_shock", 
-            archetype_name="steady",   
-            business_type="warung_sembako",      
-            merchant_business_scale="UMI", 
-            location_type="residential",     
-            seed=1, 
-            shock_date="2025-04-10",
-            shock_duration_days=18,
-            shock_recovery="full",
-            days=365, 
-            start_date="2025-01-01",
-        ),
-        dict(
-            output_dir="synthetic_merchants_with_shock", 
-            archetype_name="steady",   
-            business_type="coffee_shop",         
-            merchant_business_scale="UKE", 
-            location_type="office_district",  
-            seed=2,
-            shock_date="2025-07-11",
-            shock_duration_days=7,
-            shock_recovery="partial",
-            days=365, 
-            start_date="2025-01-01",
-        ),
-        dict(
-            output_dir="synthetic_merchants_with_shock", 
-            archetype_name="seasonal", 
-            business_type="fried_chicken_stall", 
-            merchant_business_scale="UMI", 
-            location_type="residential",      
-            seed=3,
-            shock_date="2025-10-11",
-            shock_duration_days=5,
-            shock_recovery="none",
-            days=365, 
-            start_date="2025-01-01",
-        ),
-    ]
-    
-    for config in merchants_with_shock_to_generate:
-        path = generate_and_save_merchant(**config)
+    for config in DEFAULT_MERCHANTS_WITH_SHOCK:
+        path = generate_and_save_merchant(output_dir="synthetic_merchants_with_shock", **config)
         print(f"Wrote {path}")
