@@ -6,8 +6,11 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from api import catalog, settings, store
-from api.schemas import Catalog, CreateDataset, Dataset, Health, Preset, TransactionPage
+from typing import Literal
+
+from api import catalog, glossary, settings, store
+from api.schemas import (Catalog, CreateCustomDataset, CreateDataset, Dataset, Glossary, Health,
+                         Preset, TransactionPage)
 
 app = FastAPI(
     title="QRIS Synthetic Data Generator API",
@@ -38,6 +41,16 @@ def get_catalog():
     return catalog.build_catalog()
 
 
+@app.get("/api/v1/glossary", response_model=Glossary, tags=["catalog"])
+def get_glossary(lang: Literal["id", "en"] = "id"):
+    """What every request param means, in plain language, for a static help page.
+
+    Sections follow the request body (`general`, `general.shock`, `advanced.*`). Each field has a
+    label, description, unit, default, min/max and, for choice fields, the meaning of each value.
+    """
+    return glossary.build(lang)
+
+
 @app.get("/api/v1/presets", response_model=list[Preset], tags=["catalog"])
 def get_presets():
     """The ready-made merchants (the same ones `python generator.py` writes)."""
@@ -55,6 +68,22 @@ def create_dataset(body: CreateDataset):
         params = body.params.model_dump()
     try:
         return store.create(params, preset_id=body.preset_id)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.post("/api/v1/datasets/custom", response_model=Dataset, status_code=201, tags=["datasets"])
+def create_custom_dataset(body: CreateCustomDataset):
+    """Generate a merchant from general params plus optional advanced overrides.
+
+    Every `advanced` field is optional; anything left out uses the archetype/scale default
+    (see `GET /catalog` → `advanced_defaults` and `limits`). With `advanced.seed`, the same
+    request always produces the same CSV.
+    """
+    advanced = body.advanced.model_dump(exclude_none=True) if body.advanced else None
+    params = {**body.general.model_dump(), "seed": advanced.get("seed") if advanced else None}
+    try:
+        return store.create(params, advanced=advanced or None)
     except ValueError as e:
         raise HTTPException(422, str(e))
 
