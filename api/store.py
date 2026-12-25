@@ -17,12 +17,13 @@ from api import catalog, settings
 _INDEX: dict[str, dict[str, Any]] = {}
 
 
-def create(params: dict[str, Any], preset_id: str | None = None) -> dict[str, Any]:
-    dataset_id = uuid.uuid4().hex
-    out_dir = settings.DATASET_DIR / dataset_id
+CUSTOM_PATTERN_LABEL = "unknown — custom pattern overrides"
+
+
+def _to_generator_kwargs(params: dict[str, Any], advanced: dict[str, Any] | None) -> dict[str, Any]:
+    """API params (+ optional advanced block) -> generate_and_save_merchant kwargs."""
     shock = params.get("shock")
-    path = g.generate_and_save_merchant(
-        output_dir=str(out_dir),
+    kwargs: dict[str, Any] = dict(
         archetype_name=params["archetype"],
         business_type=params["business_type"],
         merchant_business_scale=params["scale"],
@@ -34,6 +35,46 @@ def create(params: dict[str, Any], preset_id: str | None = None) -> dict[str, An
         shock_duration_days=shock["duration_days"] if shock else None,
         shock_recovery=shock["recovery"] if shock else "full",
     )
+    if not advanced:
+        return kwargs
+
+    merchant = advanced.get("merchant") or {}
+    volume = advanced.get("volume") or {}
+    pattern = advanced.get("pattern") or {}
+    seasonal = pattern.get("seasonal") or {}
+    event = advanced.get("event") or {}
+    holidays = advanced.get("holidays")
+    duration = None
+    if event.get("duration_min") is not None or event.get("duration_max") is not None:
+        lo, hi = catalog.EVENT_DEFAULTS["event_duration_range"]
+        duration = (event.get("duration_min") or lo, event.get("duration_max") or hi)
+
+    overrides = dict(
+        merchant_id=merchant.get("merchant_id"),
+        business_name=merchant.get("business_name"),
+        base_revenue=volume.get("base_daily_revenue"),
+        base_count=volume.get("mean_tx_per_day"),
+        amount_sigma=volume.get("amount_spread_sigma"),
+        trend_slope=pattern.get("trend_slope"),
+        noise_sigma=pattern.get("noise_sigma"),
+        seasonal_peak_date=str(seasonal["peak_date"]) if seasonal else None,
+        seasonal_amplitude=seasonal.get("amplitude"),
+        seasonal_width_days=seasonal.get("width_days"),
+        holiday_calendar=[str(d) for d in holidays] if holidays else None,
+        event_revenue=event.get("event_revenue"),
+        n_events=event.get("n_events"),
+        event_duration_range=duration,
+        event_noise_sigma=event.get("noise_sigma"),
+    )
+    kwargs.update({k: v for k, v in overrides.items() if v is not None})
+    return kwargs
+
+
+def create(params: dict[str, Any], preset_id: str | None = None,
+           advanced: dict[str, Any] | None = None) -> dict[str, Any]:
+    dataset_id = uuid.uuid4().hex
+    out_dir = settings.DATASET_DIR / dataset_id
+    path = g.generate_and_save_merchant(output_dir=str(out_dir), **_to_generator_kwargs(params, advanced))
     df = pd.read_csv(path)
     if df.empty:
         raise ValueError("The generated merchant has no transactions; adjust the parameters.")
@@ -50,7 +91,8 @@ def create(params: dict[str, Any], preset_id: str | None = None) -> dict[str, An
         "merchant_id": str(df["merchant_id"].iloc[0]),
         "preset_id": preset_id,
         "params": params,
-        "expected_eligible": catalog.expected_eligible(params["archetype"]),
+        "expected_eligible": (CUSTOM_PATTERN_LABEL if advanced and advanced.get("pattern")
+                              else catalog.expected_eligible(params["archetype"])),
         "summary": {
             "rows": len(df),
             "period_start": start,
@@ -71,6 +113,7 @@ def create(params: dict[str, Any], preset_id: str | None = None) -> dict[str, An
             "scale": params["scale"],
             "location_type": params["location_type"],
         },
+        "advanced": advanced,
         "created_at": datetime.datetime.now(datetime.timezone.utc),
         "_path": Path(path),
     }

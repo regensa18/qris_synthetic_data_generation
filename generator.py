@@ -1,6 +1,5 @@
 import numpy as np
 import pandas as pd
-import uuid
 import os
 from typing import TypedDict, Any
 
@@ -318,31 +317,47 @@ def apply_shock_event(revenue: np.ndarray, dates, shock_date, duration_days: int
 # Transaction-level splitting
 # ---------------------------------------------------------------------------
  
-def sample_daily_transaction_count(base_count: int = 12, seed: int | None = None) -> int:
+def sample_daily_transaction_count(base_count: int = 12, seed: int | None = None, rng=None) -> int:
     """
     Poisson-distributed transaction count for a single day. Count data
     (discrete events per day) is standard-modeled as Poisson; base_count
     (lambda) should come from general reasoning about merchant footfall,
     not from any specific real dataset.
     """
-    rng = np.random.default_rng(seed)
+    rng = rng if rng is not None else np.random.default_rng(seed)
     return max(1, rng.poisson(lam=base_count))
 
-def sample_daily_transaction_counts(days: int, base_count: int = 12, seed: int | None = None) -> np.ndarray:
+def sample_daily_transaction_counts(days: int, base_count: int = 12, seed: int | None = None, rng=None) -> np.ndarray:
     """Vectorized version: one Poisson draw per day across the full series."""
-    rng = np.random.default_rng(seed)
+    rng = rng if rng is not None else np.random.default_rng(seed)
     return np.maximum(1, rng.poisson(lam=base_count, size=days))
 
 ######
-def split_day_into_transactions(daily_revenue, n_transactions, seed=None):
+DEFAULT_AMOUNT_SIGMA = 0.6
+
+
+def split_day_into_transactions(daily_revenue, n_transactions, seed=None, rng=None, sigma: float = DEFAULT_AMOUNT_SIGMA):
     """
     Split a day's total revenue into n_transactions amounts that sum to it,
     log-normal weighted so most transactions are small with occasional larger ones.
+    sigma controls the spread: 0 = equal amounts, larger = a few big tickets.
     """
-    rng = np.random.default_rng(seed)
-    weights = rng.lognormal(mean=0, sigma=0.6, size=n_transactions)
+    rng = rng if rng is not None else np.random.default_rng(seed)
+    weights = rng.lognormal(mean=0, sigma=sigma, size=n_transactions)
     weights = weights / weights.sum()
     return daily_revenue * weights
+
+def _unique_rrns(n: int, rng) -> list[str]:
+    """n distinct 12-digit reference numbers drawn from rng (placeholder, not a real RRN)."""
+    seen: set[int] = set()
+    out: list[str] = []
+    while len(out) < n:
+        for v in rng.integers(10**11, 10**12, size=n - len(out)):
+            v = int(v)
+            if v not in seen:
+                seen.add(v)
+                out.append(str(v))
+    return out
 
 def generate_transactions(
     result: dict,
@@ -351,6 +366,9 @@ def generate_transactions(
     merchant_id: str | None = None,
     shock_mask: np.ndarray | None = None,
     seed: int | None = None,
+    base_count: int | None = None,
+    amount_sigma: float = DEFAULT_AMOUNT_SIGMA,
+    pop_name: str | None = None,
 ) -> pd.DataFrame:
     """
     Expand a generate_merchant()/generate_event_based_merchant() result dict
@@ -358,6 +376,11 @@ def generate_transactions(
 
     shock_mask: optional boolean array (from apply_shock_event), same length
     as result["data"]. Days marked True generate ZERO transactions.
+
+    Every random draw (daily counts, amount split, rrn) comes from one rng
+    seeded by `seed`, so the same seed always gives the same rows.
+    base_count overrides the scale's mean transactions per day; pop_name
+    overrides the default "<label> <last 4 of merchant_id>" name.
     """
 
     if business_type not in BUSINESS_TYPES:
@@ -368,9 +391,10 @@ def generate_transactions(
     biz = BUSINESS_TYPES[business_type]
     rng = np.random.default_rng(seed)
     df = result["data"]
-    base_count = BUSINESS_SCALE_CONFIGS[merchant_business_scale]["base_count"]
+    if base_count is None:
+        base_count = BUSINESS_SCALE_CONFIGS[merchant_business_scale]["base_count"]
     merchant_id = merchant_id or f"SYN{rng.integers(100000, 999999)}"
-    pop_name = f"{biz['label']} {merchant_id[-4:]}"
+    pop_name = pop_name or f"{biz['label']} {merchant_id[-4:]}"
 
     rows = []
     for i, (_, row) in enumerate(df.iterrows()):
@@ -378,8 +402,8 @@ def generate_transactions(
         if is_shocked:
             continue  # closed this day, zero transactions
 
-        n_tx = sample_daily_transaction_count(base_count=base_count)
-        amounts = split_day_into_transactions(row["revenue"], n_tx)
+        n_tx = sample_daily_transaction_count(base_count=base_count, rng=rng)
+        amounts = split_day_into_transactions(row["revenue"], n_tx, rng=rng, sigma=amount_sigma)
 
         for amt in amounts:
             rows.append({
@@ -388,13 +412,15 @@ def generate_transactions(
                 "amount": round(float(amt), 2),
                 "type": "credit",
                 "pop_name": pop_name,
-                "rrn": str(uuid.uuid4().int)[:12],  # placeholder unique reference
+                "rrn": None,  # filled below from the seeded rng
                 "mcc": biz["mcc"],
                 "merchant_business_scale": merchant_business_scale,
                 "business_type": business_type,
             })
 
     tx_df = pd.DataFrame(rows)
+    if not tx_df.empty:
+        tx_df["rrn"] = _unique_rrns(len(tx_df), rng)
     tx_df["archetype"] = result["archetype"]
     tx_df["expected_eligible"] = str(result["expected_eligible"])
     return tx_df
@@ -412,6 +438,21 @@ def generate_and_save_merchant(
     shock_duration_days: int | None = None,
     shock_recovery: str = "full",
     seed: int | None = None,
+    *,
+    base_revenue: float | None = None,
+    base_count: int | None = None,
+    trend_slope: float | None = None,
+    noise_sigma: float | None = None,
+    seasonal_peak_date: str | None = None,
+    seasonal_amplitude: float | None = None,
+    seasonal_width_days: int | None = None,
+    holiday_calendar: list[str] | None = None,
+    event_revenue: float | None = None,
+    n_events: int | None = None,
+    event_duration_range: tuple[int, int] | None = None,
+    event_noise_sigma: float | None = None,
+    amount_sigma: float = DEFAULT_AMOUNT_SIGMA,
+    business_name: str | None = None,
 ) -> str:
     """
     Generates one merchant (continuous archetype or event_based), optionally
@@ -425,19 +466,39 @@ def generate_and_save_merchant(
     volatile/seasonal) — not applied to event_based merchants, since their
     near-zero baseline already represents an "off" state and layering a
     second shock mechanism on top isn't a meaningful combination.
+
+    Keyword-only overrides (all optional; None keeps today's behaviour):
+      base_revenue / base_count: replace the scale's daily revenue / mean tx per day.
+      trend_slope, noise_sigma, seasonal_*: replace the archetype's config values.
+      holiday_calendar: dates treated like weekend days by the weekly pattern.
+      event_*, n_events: event_based archetype only.
+      amount_sigma: spread of individual amounts within a day.
+      business_name: replaces the generated pop_name.
     """
     os.makedirs(output_dir, exist_ok=True)
 
     if archetype_name == "event_based":
-        result = generate_event_based_merchant(days=days, start_date=start_date, seed=seed)
+        event_kwargs = {k: v for k, v in dict(
+            event_revenue=event_revenue, n_events=n_events,
+            event_duration_range=event_duration_range, event_noise_sigma=event_noise_sigma,
+        ).items() if v is not None}
+        result = generate_event_based_merchant(days=days, start_date=start_date, seed=seed, **event_kwargs)
         shock_mask = result["non_event_mask"]
     else:
         if archetype_name not in ARCHETYPE_CONFIGS:
             raise ValueError(f"Unknown archetype_name: {archetype_name}")
-        cfg = ARCHETYPE_CONFIGS[archetype_name]
+        overrides = {k: v for k, v in dict(
+            trend_slope=trend_slope, noise_sigma=noise_sigma,
+            seasonal_peak_date=seasonal_peak_date, seasonal_amplitude=seasonal_amplitude,
+            seasonal_width_days=seasonal_width_days,
+        ).items() if v is not None}
+        cfg = {**ARCHETYPE_CONFIGS[archetype_name], **overrides}
         result = generate_merchant(
-            merchant_business_scale=merchant_business_scale,
+            # An explicit base_revenue wins over the scale's revenue level.
+            merchant_business_scale=None if base_revenue is not None else merchant_business_scale,
+            base_revenue=base_revenue if base_revenue is not None else 500_000,
             location_type=location_type,
+            holiday_calendar=holiday_calendar,
             days=days,
             start_date=start_date,
             seed=seed,
@@ -470,6 +531,9 @@ def generate_and_save_merchant(
         merchant_id=merchant_id,
         shock_mask=shock_mask,
         seed=seed,
+        base_count=base_count,
+        amount_sigma=amount_sigma,
+        pop_name=business_name,
     )
 
     # Record the shock as a column too, so it's visible directly in the CSV

@@ -133,10 +133,12 @@ Use `VENV=<dir> make ...` to point the Makefile at a different virtual environme
 | Method & path | Purpose |
 |---|---|
 | `GET /api/v1/health` | Liveness |
-| `GET /api/v1/catalog` | Every option for a custom merchant: archetypes, business types, scales, location types (with weekday/weekend multipliers), closure recoveries, defaults |
+| `GET /api/v1/catalog` | Every option for a custom merchant: archetypes, business types, scales, location types (with weekday/weekend multipliers), closure recoveries, defaults, plus `advanced_defaults` and `limits` for the advanced params |
+| `GET /api/v1/glossary?lang=id\|en` | What every request param means, in plain language (Indonesian by default), grouped into sections for a static help page: label, description, unit, default, min/max and the meaning of each choice |
 | `GET /api/v1/presets` | The 10 default merchants (`DEFAULT_MERCHANTS` + `DEFAULT_MERCHANTS_WITH_SHOCK`), with stable ids such as `steady-warung_sembako-UMI-1` and `seasonal-fried_chicken_stall-UMI-3-shock` |
 | `POST /api/v1/datasets` | Generate a merchant: `{"preset_id": "..."}` or `{"params": {archetype, business_type, scale, location_type, days, start_date, seed, shock: {date, duration_days, recovery}}}`. Returns 201 with the dataset |
-| `GET /api/v1/datasets/{id}` | The dataset: `merchant_id`, `params`, `expected_eligible`, `summary`, `suggested_profile` |
+| `POST /api/v1/datasets/custom` | Generate a merchant from `{"general": {...}, "advanced": {...}}`: the general params above (without seed) plus optional advanced overrides. Returns 201 with the same dataset shape |
+| `GET /api/v1/datasets/{id}` | The dataset: `merchant_id`, `params`, `expected_eligible`, `summary`, `suggested_profile`, `advanced` (null unless created through `/datasets/custom`) |
 | `GET /api/v1/datasets/{id}/transactions?limit=20&offset=0` | A page of transaction rows, for a preview table |
 | `GET /api/v1/datasets/{id}/csv` | The CSV file (`<merchant_id>.csv`) |
 
@@ -145,18 +147,53 @@ curl -X POST http://localhost:8001/api/v1/datasets -H 'content-type: application
      -d '{"preset_id": "steady-warung_sembako-UMI-1"}'
 ```
 
+### Custom datasets with advanced params
+
+`general` is required; `advanced` and every field inside it are optional. Anything left out
+uses the archetype's or scale's default (see `GET /api/v1/catalog`).
+
+```jsonc
+POST /api/v1/datasets/custom
+{
+  "general": {"archetype": "steady", "business_type": "coffee_shop", "scale": "UKE",
+              "location_type": "office_district", "days": 365, "start_date": "2025-01-01",
+              "shock": {"date": "2025-07-11", "duration_days": 7, "recovery": "partial"}},
+  "advanced": {
+    "seed": 42,                                          // same seed + same request = identical CSV
+    "merchant": {"merchant_id": "SYN-DEMO-001", "business_name": "Kopi Pak Budi"},
+    "volume":   {"base_daily_revenue": 1200000, "mean_tx_per_day": 35, "amount_spread_sigma": 0.6},
+    "pattern":  {"trend_slope": 0.001, "noise_sigma": 0.12,
+                 "seasonal": {"peak_date": "2025-03-31", "amplitude": 0.5, "width_days": 10}},
+    "holidays": ["2025-03-31", "2025-04-01"],            // treated like weekend days
+    "event":    {"n_events": 6, "event_revenue": 2000000, "duration_min": 2, "duration_max": 5,
+                 "noise_sigma": 0.15}                    // event_based only
+  }
+}
+```
+
+Rules (422 otherwise):
+- `event` only with `event_based`; `pattern`, `holidays` and `shock` never with `event_based`.
+- `duration_min <= duration_max`, and `n_events * duration_max <= days`.
+- Holidays and the seasonal peak fall inside the period.
+- `merchant_id` matches `^[A-Za-z0-9_-]{1,40}$` (it becomes the filename).
+- Numeric ranges are listed in `GET /catalog` → `limits`.
+
+When `pattern` is set, `expected_eligible` becomes `"unknown — custom pattern overrides"`,
+because the archetype's label no longer describes the data.
+
 Notes:
 - `summary.suggested_as_of` is the last day of the generated **period**, not the last
   transaction. Pass it to the engine as `as_of`; for a merchant that never reopened
   (`recovery: none`) the data ends early, and the engine has to see that gap.
 - Invalid input returns 422, for example a closure on `event_based`, a closure date outside
   the period, or an unknown archetype or scale. An unknown preset or dataset returns 404.
-- Generated files are kept on disk, one folder per dataset under `DATASET_DIR`, because
-  individual transactions are not reproducible from the seed (see Limitations). Preview and
-  download therefore always show the same rows. The index is held in memory and cleared
+- Generated files are kept on disk, one folder per dataset under `DATASET_DIR`, so preview
+  and download always show the same rows, including datasets created without a seed. The index is held in memory and cleared
   when the server restarts.
 - Display text (titles, descriptions, translations) belongs to the front end; the API returns
-  structured data only.
+  structured data only. The exception is `GET /glossary`: its text lives in `api/glossary.py`,
+  next to the params it explains. Its defaults and min/max are read from the schemas, and
+  `tests/test_glossary.py` fails when a request field has no explanation.
 
 | Environment variable | Default |
 |---|---|
@@ -298,16 +335,16 @@ accuracy.
 
 - Parameters come from domain reasoning, not calibration against real QRIS data or Bank
   Indonesia aggregate figures. That refinement is still open (see `archetypes.md`).
-- Only the daily revenue series is reproducible from `seed`. Daily transaction counts, the split
-  into amounts, and `rrn` values are drawn without the seed, so re-running produces different
-  individual transactions.
+- `rrn` values are seeded random 12-digit placeholders, not real reference numbers. With a
+  seed the whole CSV is reproducible; without one, every run differs.
 - `expected_eligible` reflects the archetype only. A closure does not change the label, so a
   seasonal merchant that never reopens is still labelled `True`.
-- The seasonal peak date is fixed at 2025-03-31 and must be updated by hand for other years.
-- Holiday-aware weekly patterns exist in `get_weekly_multiplier` but are not exposed through
-  `generate_and_save_merchant`.
-- Event-based merchants ignore business scale for revenue (a fixed Rp1.5M per event day) and
-  ignore location type.
+- The `seasonal` archetype's default peak date is fixed at 2025-03-31. Override it per request
+  with `advanced.pattern.seasonal.peak_date`.
+- Holidays are only applied when passed (`advanced.holidays`, or `holiday_calendar` in
+  `generate_and_save_merchant`); there is no built-in Indonesian holiday calendar.
+- Event-based merchants ignore business scale for revenue (Rp1.5M per event day by default,
+  overridable with `advanced.event.event_revenue`) and ignore location type.
 - Zero QRIS activity means no income visible through QRIS, not no income. A bazaar vendor may
   sell online or by bank transfer between events; the generator does not model other channels.
 - The schema fields listed as cosmetic in `archetypes.md` (`nmid`, `mpan`, `terminal_id`,
