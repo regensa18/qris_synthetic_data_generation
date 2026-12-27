@@ -1,5 +1,7 @@
 # QRIS Synthetic Data Generation
 
+[![CI](https://github.com/regensa18/qris_synthetic_data_generation/actions/workflows/ci.yml/badge.svg)](https://github.com/regensa18/qris_synthetic_data_generation/actions/workflows/ci.yml)
+
 A generator of synthetic, QRIS-style transaction histories for Indonesian MSME merchants. Each
 merchant follows a defined behavioural archetype (steady, growing, declining, volatile,
 seasonal, event-based), optionally with a temporary closure, and is written to its own CSV file
@@ -31,7 +33,7 @@ cd qris_synthetic_data_generation
 
 python -m venv .venv
 source .venv/bin/activate         # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 
 python generator.py
 ```
@@ -43,8 +45,15 @@ synthetic_merchants/               7 merchants, one per archetype/business combi
 synthetic_merchants_with_shock/    3 merchants with a temporary or permanent closure
 ```
 
-Both folders are git-ignored; run the generator to recreate them. The core generator needs only
-`numpy` and `pandas`; the rest of `requirements.txt` supports the exploration notebooks.
+Both folders are git-ignored; run the generator to recreate them.
+
+Dependencies are split into three files, each including the one before it:
+
+| File | Contents | Used by |
+|---|---|---|
+| `requirements.txt` | Runtime only: `numpy`, `pandas`, FastAPI, uvicorn, pydantic | The generator, the API and the Docker image |
+| `requirements-dev.txt` | + `pytest`, `httpx` | Local development and CI (`make install`) |
+| `requirements-notebooks.txt` | + Jupyter, matplotlib and the rest of the notebook environment | The exploration notebooks (`make notebooks`) |
 
 ## Usage
 
@@ -116,7 +125,7 @@ The generator is also available over HTTP, for the demo front end (`fe_credit_sc
 of the credit scoring engine.
 
 ```bash
-make install        # once: creates .venv/ and installs requirements
+make install        # once: creates .venv/ and installs requirements-dev.txt
 make api            # http://localhost:8001, interactive docs at http://localhost:8001/docs
 make test
 ```
@@ -124,7 +133,7 @@ make test
 Without `make`, from the repository root (Windows: `.venv\Scripts\...`):
 
 ```bash
-python -m venv .venv && .venv/bin/pip install -r requirements.txt
+python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/uvicorn api.app:app --reload --port 8001
 ```
 
@@ -200,6 +209,38 @@ Notes:
 | `PORT` (Makefile only) | `8001` |
 | `CORS_ORIGINS` | `http://localhost:5173` (comma-separated) |
 | `DATASET_DIR` | a new OS temp directory per server start |
+
+## Docker
+
+The image runs the HTTP API only (`generator.py` + `api/`), on `python:3.14-slim` as a non-root
+user, with a health check on `/api/v1/health`. Notebooks, tests and generated CSVs are left out
+by `.dockerignore`.
+
+```bash
+docker build -t qris-generator .
+docker run --rm -p 8001:8001 qris-generator
+# open http://localhost:8001/docs
+```
+
+Environment variables are passed with `-e`, for example to allow another front-end origin:
+
+```bash
+docker run --rm -p 8001:8001 -e CORS_ORIGINS=http://localhost:8080 qris-generator
+```
+
+Generated datasets are written under `/tmp` inside the container and, like the in-memory index,
+are lost when the container stops. No volume is needed: a dataset is only meant to live for one
+demo session, and the same preset or seed regenerates identical data.
+
+## Continuous integration
+
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push to
+`main` and on every pull request:
+
+| Job | What it checks |
+|---|---|
+| `test` | Installs `requirements-dev.txt` on Python 3.14 and runs `pytest tests` |
+| `docker` | Runs after `test` passes: builds the image, starts it, waits for `/api/v1/health`, generates the `steady-warung_sembako-UMI-1` preset and downloads its CSV, failing if the file has 30 lines or fewer |
 
 ## How a merchant is generated
 
@@ -308,8 +349,14 @@ generator.py           archetype, scale and business configs; all generation fun
 archetypes.md          design document: archetype reasoning, schema sources, open questions
 exploration.ipynb      notebooks used to develop and visually check the generator
 exploration_new.ipynb
-requirements.txt
-Makefile               install, api, test, generate
+requirements.txt       runtime dependencies (generator + API)
+requirements-dev.txt   + test tools
+requirements-notebooks.txt  + notebook environment
+Makefile               install, api, test, generate, notebooks
+Dockerfile             image for the HTTP API
+.dockerignore
+.editorconfig          indentation: 4 spaces, 2 for YAML/JSON/Markdown, tabs in Makefile
+.github/workflows/     CI: tests, then a Docker build and smoke test
 api/                   HTTP API: app, catalog and presets, schemas, dataset store
 tests/                 API tests
 ```

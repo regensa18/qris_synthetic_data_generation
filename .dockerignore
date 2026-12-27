@@ -1,0 +1,15 @@
+.git
+.github
+.venv
+qris_venv
+__pycache__
+*.pyc
+.pytest_cache
+.ipynb_checkpoints
+*.ipynb
+.DS_Store*
+.vscode
+synthetic_merchants
+synthetic_merchants_with_shock
+tests
+archetypes.md
