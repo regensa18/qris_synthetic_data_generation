@@ -52,3 +52,19 @@ jobs:
           curl -fsS "http://localhost:8001/api/v1/datasets/$ID/csv" -o out.csv
           head -3 out.csv
           test "$(wc -l < out.csv)" -gt 30
+  deploy:
+    needs: docker     # only if the tests and the image check pass
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to the VM
+        env:
+          SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+          TARGET: ${{ secrets.VM_USER }}@${{ secrets.VM_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          echo "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh "$TARGET" deploy
