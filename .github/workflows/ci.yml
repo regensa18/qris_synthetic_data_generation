@@ -21,3 +21,34 @@ jobs:
 
       - name: Run tests
         run: python -m pytest tests -q
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t qris-generator:ci .
+
+      - name: Start container
+        run: docker run -d --name generator -p 8001:8001 qris-generator:ci
+
+      - name: Wait until healthy
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:8001/api/v1/health && exit 0
+            sleep 1
+          done
+          docker logs generator
+          exit 1
+
+      - name: Generate a dataset and download its CSV
+        run: |
+          ID=$(curl -fsS -X POST http://localhost:8001/api/v1/datasets \
+                  -H "Content-Type: application/json" \
+                  -d '{"preset_id": "steady-warung_sembako-UMI-1"}' \
+                | python3 -c "import sys, json; print(json.load(sys.stdin)['dataset_id'])")
+          echo "dataset: $ID"
+          curl -fsS "http://localhost:8001/api/v1/datasets/$ID/csv" -o out.csv
+          head -3 out.csv
+          test "$(wc -l < out.csv)" -gt 30
