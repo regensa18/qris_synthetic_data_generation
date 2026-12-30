@@ -17,7 +17,8 @@ from api import catalog, settings
 _INDEX: dict[str, dict[str, Any]] = {}
 
 
-CUSTOM_PATTERN_LABEL = "unknown — custom pattern overrides"
+# A custom sales pattern no longer matches the archetype, so the outcome is not predicted.
+CUSTOM_PATTERN_DECISION = "unknown"
 
 
 def _to_generator_kwargs(params: dict[str, Any], advanced: dict[str, Any] | None) -> dict[str, Any]:
@@ -91,8 +92,8 @@ def create(params: dict[str, Any], preset_id: str | None = None,
         "merchant_id": str(df["merchant_id"].iloc[0]),
         "preset_id": preset_id,
         "params": params,
-        "expected_eligible": (CUSTOM_PATTERN_LABEL if advanced and advanced.get("pattern")
-                              else catalog.expected_eligible(params["archetype"])),
+        "expected_decision": (CUSTOM_PATTERN_DECISION if advanced and advanced.get("pattern")
+                              else catalog.expected_decision(params)),
         "summary": {
             "rows": len(df),
             "period_start": start,

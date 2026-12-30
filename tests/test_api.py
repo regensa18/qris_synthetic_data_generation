@@ -45,12 +45,42 @@ def test_presets_mirror_generator_defaults():
     assert "steady-warung_sembako-UMI-1" in {p["id"] for p in presets}
 
 
+# The decision rule_based_v1 gives each preset's CSV (as_of 2025-12-31), checked by hand
+# against the engine. The preset cards show expected_decision as a prediction, so it must match.
+# If a preset or the engine's rules change, re-score the presets and update this table.
+ENGINE_DECISIONS = {
+    "steady-warung_sembako-UMI-1": "eligible",                 # 100
+    "steady-coffee_shop-UKE-2": "eligible",                    # 100
+    "growing-coffee_shop-UME-3": "eligible",                   # 100
+    "declining-photocopy_shop-UMI-4": "manual_review",         # 55, trend fails (-30)
+    "volatile-fried_chicken_stall-UKE-5": "manual_review",     # 60
+    "seasonal-fried_chicken_stall-UMI-6": "eligible",          # 100
+    "event_based-bazaar_vendor-UMI-7": "manual_review",        # 70, gaps fail; silent 38 days at the end
+    "steady-warung_sembako-UMI-1-shock": "eligible",           # 100, full recovery
+    "steady-coffee_shop-UKE-2-shock": "eligible",              # 83, partial recovery
+    "seasonal-fried_chicken_stall-UMI-3-shock": "manual_review",  # 70, never reopens: gaps fail, recent_activity blocks
+}
+
+
+def test_preset_expected_decision_matches_engine():
+    presets = client.get("/api/v1/presets").json()
+    assert {p["id"]: p["expected_decision"] for p in presets} == ENGINE_DECISIONS
+
+
+def test_dataset_expected_decision_counts_the_closure():
+    ds = create({"preset_id": "seasonal-fried_chicken_stall-UMI-3-shock"}).json()
+    assert ds["expected_decision"] == "manual_review"
+    df = pd.read_csv(io.StringIO(client.get(f"/api/v1/datasets/{ds['dataset_id']}/csv").text))
+    assert set(df["expected_decision"]) == {"manual_review"}
+    assert "expected_eligible" not in df.columns
+
+
 def test_generate_preset_then_preview_and_download():
     r = create({"preset_id": "steady-warung_sembako-UMI-1"})
     assert r.status_code == 201
     ds = r.json()
     assert ds["merchant_id"] == "SYN-steady-warung_sembako-UMI-1"
-    assert ds["expected_eligible"] is True
+    assert ds["expected_decision"] == "eligible"
     assert ds["summary"]["period_end"] == "2025-12-31"
     assert ds["summary"]["suggested_as_of"] == "2025-12-31"
     assert ds["suggested_profile"]["mcc"] == "5411"

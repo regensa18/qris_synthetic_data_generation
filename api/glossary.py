@@ -48,9 +48,9 @@ SECTIONS: list[dict[str, Any]] = [
     {"key": "pattern", "model": Pattern, "prefix": "advanced.pattern",
      "title": {"id": "Pola omzet", "en": "Revenue pattern"},
      "description": {"id": "Bentuk naik-turunnya omzet dari waktu ke waktu. Jika diisi, label "
-                           "'perkiraan kelayakan' menjadi 'tidak diketahui', karena polanya tidak lagi "
+                           "'perkiraan hasil' menjadi 'tidak diketahui', karena polanya tidak lagi "
                            "sesuai dengan jenis pola yang dipilih.",
-                     "en": "The shape of revenue over time. When set, the expected-eligibility label "
+                     "en": "The shape of revenue over time. When set, the expected-result label "
                            "becomes 'unknown', because the data no longer matches the chosen archetype."}},
     {"key": "seasonal", "model": Seasonal, "prefix": "advanced.pattern.seasonal",
      "title": {"id": "Puncak musiman", "en": "Seasonal peak"},

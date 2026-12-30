@@ -8,25 +8,48 @@ class ArchetypeConfig(TypedDict, total=False):
     trend_slope: float
     noise_sigma: float
     archetype_label: str
-    expected_eligible: bool | str
+    expected_decision: str
     seasonal_peak_date: str | None
     seasonal_amplitude: float
     seasonal_width_days: int
 
 
 ARCHETYPE_CONFIGS: dict[str, ArchetypeConfig] = {
-    "steady":    {"trend_slope": 0.0,     "noise_sigma": 0.08, "archetype_label": "steady",    "expected_eligible": True},
-    "growing":   {"trend_slope": 0.0025,  "noise_sigma": 0.10, "archetype_label": "growing",   "expected_eligible": True},
-    "declining": {"trend_slope": -0.0025, "noise_sigma": 0.10, "archetype_label": "declining", "expected_eligible": False},
-    "volatile":  {"trend_slope": 0.0,     "noise_sigma": 0.45, "archetype_label": "volatile",  "expected_eligible": "ambiguous — genuine test case for rule engine judgment"},
+    "steady":    {"trend_slope": 0.0,     "noise_sigma": 0.08, "archetype_label": "steady",    "expected_decision": "eligible"},
+    "growing":   {"trend_slope": 0.0025,  "noise_sigma": 0.10, "archetype_label": "growing",   "expected_decision": "eligible"},
+    "declining": {"trend_slope": -0.0025, "noise_sigma": 0.10, "archetype_label": "declining", "expected_decision": "manual_review"},
+    "volatile":  {"trend_slope": 0.0,     "noise_sigma": 0.45, "archetype_label": "volatile",  "expected_decision": "manual_review"},
     "seasonal": {
         "trend_slope": 0.0, "noise_sigma": 0.10,
         "seasonal_peak_date": "2025-03-31",  # example Lebaran date, adjust per year generated
         "seasonal_amplitude": 0.5,
         "seasonal_width_days": 10,
-        "archetype_label": "seasonal", "expected_eligible": True,
+        "archetype_label": "seasonal", "expected_decision": "eligible",
     }
 }
+
+# The engine's decision for the default archetype, without a closure. Checked against the engine
+# (rule_based_v1) for every preset: declining (score 70) and volatile (60) land in manual review,
+# not "not eligible", because they still pass stability or irregularity checks.
+EXPECTED_DECISIONS = ("eligible", "manual_review", "not_eligible")
+EVENT_BASED_EXPECTED_DECISION = "manual_review"
+
+
+def expected_decision(archetype_name: str, shock_recovery: str | None = None) -> str:
+    """The engine decision a merchant is expected to get: eligible, manual_review or not_eligible.
+
+    shock_recovery is the closure's recovery, or None when there is no closure. A merchant that
+    never reopens has no recent transactions, so the engine's recent_activity rule holds back
+    approval whatever the score: the expected decision becomes manual_review.
+    """
+    if archetype_name == "event_based":
+        base = EVENT_BASED_EXPECTED_DECISION
+    else:
+        base = ARCHETYPE_CONFIGS[archetype_name]["expected_decision"]
+    if shock_recovery == "none" and base == "eligible":
+        return "manual_review"
+    return base
+
 
 BUSINESS_SCALE_CONFIGS = {
     "UMI": dict(base_revenue=350_000,   base_count=12),   # avg ≈ 29,000
@@ -99,7 +122,7 @@ def get_weekly_multiplier(dates, location_type="residential", holiday_calendar=N
 #         {
 #             "data": pd.DataFrame with columns [date, revenue],
 #             "archetype": "steady",
-#             "expected_eligible": True,
+#             "expected_decision": "eligible",
 #             "params": {...},
 #         }
 #     """
@@ -115,7 +138,7 @@ def get_weekly_multiplier(dates, location_type="residential", holiday_calendar=N
 #     return {
 #         "data": df,
 #         "archetype": "steady",
-#         "expected_eligible": True,
+#         "expected_decision": "eligible",
 #         "params": {
 #             "base_revenue": base_revenue,
 #             "noise_sigma": noise_sigma,
@@ -183,7 +206,7 @@ def generate_event_based_merchant(
     return {
         "data": df,
         "archetype": "event_based",
-        "expected_eligible": "ambiguous — requires event-aware scoring",
+        "expected_decision": EVENT_BASED_EXPECTED_DECISION,
         "params": {
             "event_revenue": event_revenue,
             "n_events": n_events,
@@ -223,7 +246,7 @@ def generate_merchant(
     location_type: str = "residential",
     holiday_calendar=None,
     archetype_label: str = "steady",
-    expected_eligible: bool | str = True,
+    expected_decision: str = "eligible",
     start_date: str = "2025-01-01",
     seed: int | None = None,
     seasonal_peak_date=None,
@@ -264,7 +287,7 @@ def generate_merchant(
     return {
         "data": df,
         "archetype": archetype_label,
-        "expected_eligible": expected_eligible,
+        "expected_decision": expected_decision,
         "params": {
             "base_revenue": base_revenue, "trend_slope": trend_slope,
             "noise_sigma": noise_sigma, "location_type": location_type,
@@ -422,7 +445,7 @@ def generate_transactions(
     if not tx_df.empty:
         tx_df["rrn"] = _unique_rrns(len(tx_df), rng)
     tx_df["archetype"] = result["archetype"]
-    tx_df["expected_eligible"] = str(result["expected_eligible"])
+    tx_df["expected_decision"] = result["expected_decision"]
     return tx_df
 
 def generate_and_save_merchant(
@@ -522,6 +545,9 @@ def generate_and_save_merchant(
                 "duration_days": shock_duration_days,
                 "recovery": shock_recovery,
             }
+
+    has_shock = archetype_name != "event_based" and shock_date is not None and shock_duration_days is not None
+    result["expected_decision"] = expected_decision(archetype_name, shock_recovery if has_shock else None)
 
     merchant_id = merchant_id or f"SYN-{archetype_name}-{business_type}-{merchant_business_scale}-{seed}"
     tx_df = generate_transactions(
