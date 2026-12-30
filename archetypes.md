@@ -67,7 +67,7 @@ Not folded into "volatile/erratic." The volatility here is *structured* (predict
 
 | Archetype | Description | Expected signal |
 |---|---|---|
-| `event_based` | Near-zero baseline, revenue concentrated in irregular event windows | Ambiguous by default: `expected_eligible: "ambiguous — requires event-aware scoring"`. A rule engine that naively penalizes low day-to-day consistency would unfairly flag a legitimately viable bazaar merchant; one that correctly identifies event-window consistency (stable revenue *within* events, reasonable event frequency) should be able to pass it. |
+| `event_based` | Near-zero baseline, revenue concentrated in irregular event windows | Ambiguous by nature; `expected_decision: "manual_review"`, which is what today's engine gives it. A rule engine that naively penalizes low day-to-day consistency would unfairly flag a legitimately viable bazaar merchant; one that correctly identifies event-window consistency (stable revenue *within* events, reasonable event frequency) should be able to pass it. |
 
 ### Why this matters beyond testing
 

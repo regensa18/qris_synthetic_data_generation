@@ -11,7 +11,8 @@ BusinessType = Literal[tuple(g.BUSINESS_TYPES)]
 Scale = Literal[tuple(g.BUSINESS_SCALE_CONFIGS)]
 LocationType = Literal[tuple(LOCATION_TYPES)]
 Recovery = Literal[tuple(SHOCK_RECOVERIES)]
-ExpectedEligible = bool | str
+# The engine decision a dataset is expected to get; "unknown" when a custom pattern is set.
+ExpectedDecision = Literal["eligible", "manual_review", "not_eligible", "unknown"]
 
 
 class Health(BaseModel):
@@ -23,7 +24,7 @@ class ArchetypeInfo(BaseModel):
     kind: Literal["continuous", "event"]
     trend_slope: float | None
     noise_sigma: float | None
-    expected_eligible: ExpectedEligible
+    expected_decision: ExpectedDecision
 
 
 class BusinessTypeInfo(BaseModel):
@@ -187,7 +188,7 @@ class Preset(BaseModel):
     id: str
     group: Literal["standard", "with_shock"]
     params: DatasetParams
-    expected_eligible: ExpectedEligible
+    expected_decision: ExpectedDecision
 
 
 class CreateDataset(BaseModel):
@@ -229,7 +230,7 @@ class Dataset(BaseModel):
     merchant_id: str
     preset_id: str | None
     params: DatasetParams
-    expected_eligible: ExpectedEligible
+    expected_decision: ExpectedDecision
     summary: Summary
     suggested_profile: SuggestedProfile
     advanced: AdvancedParams | None = None   # set only for POST /datasets/custom

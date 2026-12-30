@@ -45,7 +45,7 @@ def test_general_only_returns_same_dataset_shape():
     assert ds["advanced"] is None
     assert ds["preset_id"] is None
     assert ds["params"]["seed"] is None
-    assert ds["expected_eligible"] is True
+    assert ds["expected_decision"] == "eligible"
     assert ds["summary"]["period_end"] == "2025-04-30"
     assert set(ds) == set(client.post("/api/v1/datasets", json={"params": GENERAL}).json())
 
@@ -95,7 +95,7 @@ def test_amount_spread_zero_means_equal_amounts_per_day():
 def test_pattern_trend_and_label():
     ds = create(general={**GENERAL, "location_type": "market"},
                 advanced={"seed": 1, "pattern": {"trend_slope": -0.01, "noise_sigma": 0.05}}).json()
-    assert ds["expected_eligible"] == "unknown — custom pattern overrides"
+    assert ds["expected_decision"] == "unknown"
     daily = csv_of(ds).groupby("date")["amount"].sum()
     half = len(daily) // 2
     assert daily.iloc[half:].mean() < 0.6 * daily.iloc[:half].mean()
@@ -156,3 +156,10 @@ def test_catalog_exposes_advanced_defaults_and_limits():
                   "noise_sigma": 0.15}
     assert body["advanced_defaults"]["volume"]["amount_spread_sigma"] == 0.6
     assert body["limits"]["mean_tx_per_day"] == {"min": 1, "max": 500}
+
+
+def test_closure_without_reopening_expects_manual_review():
+    ds = create(general={**GENERAL, "shock": {"date": "2025-03-01", "duration_days": 5, "recovery": "none"}}).json()
+    assert ds["expected_decision"] == "manual_review"
+    ds = create(general={**GENERAL, "shock": {"date": "2025-03-01", "duration_days": 5, "recovery": "full"}}).json()
+    assert ds["expected_decision"] == "eligible"

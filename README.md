@@ -103,13 +103,13 @@ One CSV per merchant, one row per transaction:
 | `merchant_business_scale` | `UMI`, `UKE` or `UME` |
 | `business_type` | Generator business type key |
 | `archetype` | Ground-truth archetype |
-| `expected_eligible` | Ground-truth label: `True`, `False` or an `ambiguous — ...` note |
+| `expected_decision` | The engine decision the merchant is expected to get: `eligible`, `manual_review` or `not_eligible` (see [Expected decision](#expected-decision)) |
 | `shock_date`, `shock_duration_days`, `shock_recovery` | Only present when a closure was applied |
 
 ```csv
-merchant_id,date,amount,type,pop_name,rrn,mcc,merchant_business_scale,business_type,archetype,expected_eligible
-SYN-steady-warung_sembako-UMI-1,2025-01-01,56880.82,credit,Toko Sembako MI-1,299177239673,5411,UMI,warung_sembako,steady,True
-SYN-steady-warung_sembako-UMI-1,2025-01-01,8601.74,credit,Toko Sembako MI-1,232701153122,5411,UMI,warung_sembako,steady,True
+merchant_id,date,amount,type,pop_name,rrn,mcc,merchant_business_scale,business_type,archetype,expected_decision
+SYN-steady-warung_sembako-UMI-1,2025-01-01,56880.82,credit,Toko Sembako MI-1,299177239673,5411,UMI,warung_sembako,steady,eligible
+SYN-steady-warung_sembako-UMI-1,2025-01-01,8601.74,credit,Toko Sembako MI-1,232701153122,5411,UMI,warung_sembako,steady,eligible
 ```
 
 A day with no sales (a closure, or a non-event day for a bazaar vendor) has no rows at all,
@@ -147,7 +147,7 @@ Use `VENV=<dir> make ...` to point the Makefile at a different virtual environme
 | `GET /api/v1/presets` | The 10 default merchants (`DEFAULT_MERCHANTS` + `DEFAULT_MERCHANTS_WITH_SHOCK`), with stable ids such as `steady-warung_sembako-UMI-1` and `seasonal-fried_chicken_stall-UMI-3-shock` |
 | `POST /api/v1/datasets` | Generate a merchant: `{"preset_id": "..."}` or `{"params": {archetype, business_type, scale, location_type, days, start_date, seed, shock: {date, duration_days, recovery}}}`. Returns 201 with the dataset |
 | `POST /api/v1/datasets/custom` | Generate a merchant from `{"general": {...}, "advanced": {...}}`: the general params above (without seed) plus optional advanced overrides. Returns 201 with the same dataset shape |
-| `GET /api/v1/datasets/{id}` | The dataset: `merchant_id`, `params`, `expected_eligible`, `summary`, `suggested_profile`, `advanced` (null unless created through `/datasets/custom`) |
+| `GET /api/v1/datasets/{id}` | The dataset: `merchant_id`, `params`, `expected_decision`, `summary`, `suggested_profile`, `advanced` (null unless created through `/datasets/custom`) |
 | `GET /api/v1/datasets/{id}/transactions?limit=20&offset=0` | A page of transaction rows, for a preview table |
 | `GET /api/v1/datasets/{id}/csv` | The CSV file (`<merchant_id>.csv`) |
 
@@ -187,8 +187,8 @@ Rules (422 otherwise):
 - `merchant_id` matches `^[A-Za-z0-9_-]{1,40}$` (it becomes the filename).
 - Numeric ranges are listed in `GET /catalog` → `limits`.
 
-When `pattern` is set, `expected_eligible` becomes `"unknown — custom pattern overrides"`,
-because the archetype's label no longer describes the data.
+When `pattern` is set, `expected_decision` becomes `"unknown"`,
+because the archetype's expected decision no longer describes the data.
 
 Notes:
 - `summary.suggested_as_of` is the last day of the generated **period**, not the last
@@ -272,18 +272,19 @@ day's revenue.
 
 ## Archetypes
 
-| Archetype | Mechanism | Default parameters | `expected_eligible` |
+| Archetype | Mechanism | Default parameters | `expected_decision` |
 |---|---|---|---|
-| `steady` | Flat trend, low noise | slope 0, sigma 0.08 | `True` |
-| `growing` | Positive trend | +0.25% per day, sigma 0.10 | `True` |
-| `declining` | Negative trend | −0.25% per day, sigma 0.10 | `False` |
-| `volatile` | Flat trend, high noise | slope 0, sigma 0.45 | ambiguous |
-| `seasonal` | Flat trend, annual bump | +50% at peak (2025-03-31, Lebaran), width 10 days, sigma 0.10 | `True` |
-| `event_based` | Zero baseline, revenue only in event windows | 4 events of 2 to 5 days, about Rp1.5M per event day | ambiguous |
+| `steady` | Flat trend, low noise | slope 0, sigma 0.08 | `eligible` |
+| `growing` | Positive trend | +0.25% per day, sigma 0.10 | `eligible` |
+| `declining` | Negative trend | −0.25% per day, sigma 0.10 | `manual_review` |
+| `volatile` | Flat trend, high noise | slope 0, sigma 0.45 | `manual_review` |
+| `seasonal` | Flat trend, annual bump | +50% at peak (2025-03-31, Lebaran), width 10 days, sigma 0.10 | `eligible` |
+| `event_based` | Zero baseline, revenue only in event windows | 4 events of 2 to 5 days, about Rp1.5M per event day | `manual_review` |
 
 `volatile` and `event_based` are intentionally ambiguous. They are the cases where a naive
 "consistent daily revenue" rule gives the wrong answer, and where the scoring engine's judgment
-is actually tested. An event-based merchant's volatility is structured (predictable given the
+is actually tested. With today's engine (`rule_based_v1`) both land in manual review.
+An event-based merchant's volatility is structured (predictable given the
 event dates), not noise, so it is kept as its own archetype rather than folded into `volatile`.
 
 ### Location type
@@ -375,8 +376,25 @@ assessment date:
 python main.py path/to/SYN-steady-warung_sembako-UMI-1.csv --as-of 2025-12-31
 ```
 
-The `expected_eligible` label is a sanity check of the engine's behaviour, not a measure of its
+The `expected_decision` label is a sanity check of the engine's behaviour, not a measure of its
 accuracy.
+
+### Expected decision
+
+`expected_decision` is the decision the scoring engine is expected to give: `eligible`,
+`manual_review` or `not_eligible`, the same three values the engine returns. The FE shows it on
+the preset cards as a prediction.
+
+- It starts from the archetype (table above). `declining` is `manual_review`, not
+  `not_eligible`: the engine fails only its trend rule (−30) and still passes stability, so it
+  scores 55, inside the manual-review band (50 to 79).
+- A closure with recovery `none` turns `eligible` into `manual_review`. The merchant has no
+  recent transactions: the engine's continuity rule fails, and its `recent_activity` rule keeps
+  the merchant out of the eligible category whatever the score.
+- A custom `pattern` makes it `unknown` (API only).
+
+`tests/test_api.py` fixes the expected decision of all 10 presets, checked by hand against the
+engine. If the presets or the engine's rules change, re-score the presets and update that table.
 
 ## Limitations
 
@@ -384,8 +402,9 @@ accuracy.
   Indonesia aggregate figures. That refinement is still open (see `archetypes.md`).
 - `rrn` values are seeded random 12-digit placeholders, not real reference numbers. With a
   seed the whole CSV is reproducible; without one, every run differs.
-- `expected_eligible` reflects the archetype only. A closure does not change the label, so a
-  seasonal merchant that never reopens is still labelled `True`.
+- `expected_decision` is a rule of thumb (archetype + closure recovery), checked against the
+  engine for the presets only. Custom parameters, such as a long closure with partial recovery,
+  can land in another band than predicted.
 - The `seasonal` archetype's default peak date is fixed at 2025-03-31. Override it per request
   with `advanced.pattern.seasonal.peak_date`.
 - Holidays are only applied when passed (`advanced.holidays`, or `holiday_calendar` in
