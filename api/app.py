@@ -4,7 +4,7 @@ Run from the repository root:  uvicorn api.app:app --reload --port 8001
 """
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from typing import Literal
 
@@ -101,7 +101,14 @@ def get_transactions(dataset_id: str, limit: int = Query(20, ge=1, le=500), offs
 
 @app.get("/api/v1/datasets/{dataset_id}/csv", tags=["datasets"],
          response_class=FileResponse, responses={200: {"content": {"text/csv": {}}}})
-def download_csv(dataset_id: str):
+def download_csv(dataset_id: str, app: str | None = Query(None, description="Only this payment app's transactions, "
+                                                                            "one of the dataset's `apps` keys")):
     record = _get_or_404(dataset_id)
+    if app is not None:
+        if app not in {a["key"] for a in record["apps"]}:
+            raise HTTPException(404, f"Dataset '{dataset_id}' has no app '{app}'.")
+        name = f"{record['merchant_id']}-app-{app}.csv"
+        return Response(store.app_csv(record, app), media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
     return FileResponse(record["_path"], media_type="text/csv",
                         filename=f"{record['merchant_id']}.csv")

@@ -106,6 +106,8 @@ def to_params(cfg: dict[str, Any]) -> dict[str, Any]:
         "start_date": cfg["start_date"],
         "seed": cfg.get("seed"),
         "shock": shock,
+        "app_shift": ({"start_share_b": cfg["app_shift"][0], "end_share_b": cfg["app_shift"][1]}
+                      if cfg.get("app_shift") else None),
     }
 
 

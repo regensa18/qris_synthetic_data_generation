@@ -453,6 +453,22 @@ def generate_transactions(
     tx_df["expected_decision"] = result["expected_decision"]
     return tx_df
 
+APPS = {"A": "App A", "B": "App B"}   # fictional payment apps
+
+
+def assign_apps(tx_df: pd.DataFrame, share_b: tuple[float, float], seed: int | None = None) -> pd.Series:
+    """
+    The payment app ("A" or "B") of every transaction, for a merchant whose customers move from app
+    A to app B: B's share goes in a straight line from share_b[0] on the first day to share_b[1] on
+    the last. Amounts and dates are not touched, so both apps together are exactly the merchant.
+    """
+    day = (pd.to_datetime(tx_df["date"]) - pd.to_datetime(tx_df["date"]).min()).dt.days
+    share = share_b[0] + (share_b[1] - share_b[0]) * day / max(day.max(), 1)
+    # Its own stream: the transactions stay the same with and without apps.
+    rng = np.random.default_rng(None if seed is None else [seed, 1])
+    return pd.Series(np.where(rng.random(len(tx_df)) < share, "B", "A"), index=tx_df.index)
+
+
 def generate_and_save_merchant(
     output_dir: str,
     archetype_name: str,
@@ -481,6 +497,7 @@ def generate_and_save_merchant(
     event_noise_sigma: float | None = None,
     amount_sigma: float = DEFAULT_AMOUNT_SIGMA,
     business_name: str | None = None,
+    app_shift: tuple[float, float] | None = None,
 ) -> str:
     """
     Generates one merchant (continuous archetype or event_based), optionally
@@ -502,6 +519,7 @@ def generate_and_save_merchant(
       event_*, n_events: event_based archetype only.
       amount_sigma: spread of individual amounts within a day.
       business_name: replaces the generated pop_name.
+      app_shift: (first, last) share of app B; adds an `app` column (see assign_apps).
     """
     os.makedirs(output_dir, exist_ok=True)
 
@@ -575,6 +593,9 @@ def generate_and_save_merchant(
         tx_df["shock_duration_days"] = shock_duration_days
         tx_df["shock_recovery"] = shock_recovery
 
+    if app_shift is not None:
+        tx_df["app"] = assign_apps(tx_df, app_shift, seed)
+
     filename = f"{merchant_id}.csv"
     filepath = os.path.join(output_dir, filename)
     tx_df.to_csv(filepath, index=False)
@@ -610,6 +631,9 @@ DEFAULT_MERCHANTS_DATA_COVERAGE: list[dict[str, Any]] = [
     # Healthy sales, but only 4 months of history: the engine gives no score at all.
     dict(archetype_name="steady", business_type="warung_sembako", merchant_business_scale="UMI", location_type="residential",
          seed=11, days=120, start_date="2025-09-03"),
+    # Steady sales, but customers move from app A to app B: each app alone gives the wrong picture.
+    dict(archetype_name="steady", business_type="warung_sembako", merchant_business_scale="UKE", location_type="residential",
+         seed=9, app_shift=(0.30, 0.65), **_YEAR_2025),
 ]
 
 

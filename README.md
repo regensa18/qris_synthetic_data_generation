@@ -38,12 +38,13 @@ pip install -r requirements-dev.txt
 python generator.py
 ```
 
-This writes eleven merchant files, one year each (2025-01-01 to 2025-12-31) except the last:
+This writes twelve merchant files, one year each (2025-01-01 to 2025-12-31) except one:
 
 ```
 synthetic_merchants/               7 merchants, one per archetype/business combination
 synthetic_merchants_with_shock/    3 merchants with a temporary or permanent closure
-synthetic_merchants_data_coverage/ 1 merchant with only 4 months of history (too short to score)
+synthetic_merchants_data_coverage/ 1 merchant with only 4 months of history (too short to score),
+                                  1 merchant whose customers move from payment app A to app B
 ```
 
 These folders are git-ignored; run the generator to recreate them.
@@ -106,6 +107,7 @@ One CSV per merchant, one row per transaction:
 | `archetype` | Ground-truth archetype |
 | `expected_decision` | The engine decision the merchant is expected to get: `eligible`, `manual_review`, `not_eligible` or `not_assessed` (see [Expected decision](#expected-decision)) |
 | `shock_date`, `shock_duration_days`, `shock_recovery` | Only present when a closure was applied |
+| `app` | `A` or `B`, the payment app; only present for a merchant with two apps |
 
 ```csv
 merchant_id,date,amount,type,pop_name,rrn,mcc,merchant_business_scale,business_type,archetype,expected_decision
@@ -145,12 +147,12 @@ Use `VENV=<dir> make ...` to point the Makefile at a different virtual environme
 | `GET /api/v1/health` | Liveness |
 | `GET /api/v1/catalog` | Every option for a custom merchant: archetypes, business types, scales, location types (with weekday/weekend multipliers), closure recoveries, defaults, plus `advanced_defaults` and `limits` for the advanced params |
 | `GET /api/v1/glossary?lang=id\|en` | What every request param means, in plain language (Indonesian by default), grouped into sections for a static help page: label, description, unit, default, min/max and the meaning of each choice |
-| `GET /api/v1/presets` | The 11 default merchants (the three `DEFAULT_MERCHANTS` lists), with stable ids such as `steady-warung_sembako-UMI-1` and `seasonal-fried_chicken_stall-UMI-3-shock` |
-| `POST /api/v1/datasets` | Generate a merchant: `{"preset_id": "..."}` or `{"params": {archetype, business_type, scale, location_type, days, start_date, seed, shock: {date, duration_days, recovery}}}`. Returns 201 with the dataset |
+| `GET /api/v1/presets` | The 12 default merchants (the three `DEFAULT_MERCHANTS` lists), with stable ids such as `steady-warung_sembako-UMI-1` and `seasonal-fried_chicken_stall-UMI-3-shock` |
+| `POST /api/v1/datasets` | Generate a merchant: `{"preset_id": "..."}` or `{"params": {archetype, business_type, scale, location_type, days, start_date, seed, shock: {date, duration_days, recovery}, app_shift: {start_share_b, end_share_b}}}`. Returns 201 with the dataset |
 | `POST /api/v1/datasets/custom` | Generate a merchant from `{"general": {...}, "advanced": {...}}`: the general params above (without seed) plus optional advanced overrides. Returns 201 with the same dataset shape |
-| `GET /api/v1/datasets/{id}` | The dataset: `merchant_id`, `params`, `expected_decision`, `summary`, `suggested_profile`, `advanced` (null unless created through `/datasets/custom`) |
+| `GET /api/v1/datasets/{id}` | The dataset: `merchant_id`, `params`, `expected_decision`, `summary`, `apps` (what each payment app sees, empty for one app), `suggested_profile`, `advanced` (null unless created through `/datasets/custom`) |
 | `GET /api/v1/datasets/{id}/transactions?limit=20&offset=0` | A page of transaction rows, for a preview table |
-| `GET /api/v1/datasets/{id}/csv` | The CSV file (`<merchant_id>.csv`) |
+| `GET /api/v1/datasets/{id}/csv` | The CSV file (`<merchant_id>.csv`). With `?app=A` or `?app=B`, the export of one payment app |
 
 ```bash
 curl -X POST http://localhost:8001/api/v1/datasets -H 'content-type: application/json' \
@@ -395,7 +397,7 @@ the preset cards as a prediction.
 - Fewer than 180 days of data makes it `not_assessed`: the engine needs 6 months of history.
 - A custom `pattern` makes it `unknown` (API only).
 
-`tests/test_api.py` fixes the expected decision of all 11 presets, checked by hand against the
+`tests/test_api.py` fixes the expected decision of all 12 presets, checked by hand against the
 engine. If the presets or the engine's rules change, re-score the presets and update that table.
 
 ## Limitations

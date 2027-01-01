@@ -88,8 +88,15 @@ class GeneralParams(BaseModel):
         return self
 
 
+class AppShift(BaseModel):
+    """Customers move from payment app A to app B: B's share of the transactions on the first and last day."""
+    start_share_b: float = Field(gt=0, lt=1)
+    end_share_b: float = Field(gt=0, lt=1)
+
+
 class DatasetParams(GeneralParams):
     seed: int | None = None
+    app_shift: AppShift | None = None   # None = one payment app
 
 
 # --- advanced params for POST /datasets/custom (limits live in catalog.LIMITS) ---
@@ -225,6 +232,13 @@ class SuggestedProfile(BaseModel):
     location_type: str
 
 
+class AppPart(BaseModel):
+    """What one payment app sees of the merchant; `key` goes in `GET /datasets/{id}/csv?app=`."""
+    key: str
+    name: str
+    summary: Summary
+
+
 class Dataset(BaseModel):
     dataset_id: str
     merchant_id: str
@@ -232,6 +246,7 @@ class Dataset(BaseModel):
     params: DatasetParams
     expected_decision: ExpectedDecision
     summary: Summary
+    apps: list[AppPart]   # empty for a merchant with one payment app
     suggested_profile: SuggestedProfile
     advanced: AdvancedParams | None = None   # set only for POST /datasets/custom
     created_at: datetime.datetime
