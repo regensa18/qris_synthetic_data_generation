@@ -12,7 +12,7 @@ Scale = Literal[tuple(g.BUSINESS_SCALE_CONFIGS)]
 LocationType = Literal[tuple(LOCATION_TYPES)]
 Recovery = Literal[tuple(SHOCK_RECOVERIES)]
 # The engine decision a dataset is expected to get; "unknown" when a custom pattern is set.
-ExpectedDecision = Literal["eligible", "manual_review", "not_eligible", "unknown"]
+ExpectedDecision = Literal["eligible", "manual_review", "not_eligible", "not_assessed", "unknown"]
 
 
 class Health(BaseModel):
@@ -186,7 +186,7 @@ class CreateCustomDataset(BaseModel):
 
 class Preset(BaseModel):
     id: str
-    group: Literal["standard", "with_shock"]
+    group: Literal["standard", "with_shock", "data_coverage"]
     params: DatasetParams
     expected_decision: ExpectedDecision
 

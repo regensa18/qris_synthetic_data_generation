@@ -10,3 +10,4 @@ pyrightconfig.json
 synthetic_merchants/
 .vscode/
 synthetic_merchants_with_shock/
+synthetic_merchants_data_coverage/

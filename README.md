@@ -38,14 +38,15 @@ pip install -r requirements-dev.txt
 python generator.py
 ```
 
-This writes ten merchant files, one year each (2025-01-01 to 2025-12-31):
+This writes eleven merchant files, one year each (2025-01-01 to 2025-12-31) except the last:
 
 ```
 synthetic_merchants/               7 merchants, one per archetype/business combination
 synthetic_merchants_with_shock/    3 merchants with a temporary or permanent closure
+synthetic_merchants_data_coverage/ 1 merchant with only 4 months of history (too short to score)
 ```
 
-Both folders are git-ignored; run the generator to recreate them.
+These folders are git-ignored; run the generator to recreate them.
 
 Dependencies are split into three files, each including the one before it:
 
@@ -83,7 +84,7 @@ The merchant ID, and so the filename, defaults to
 `SYN-steady-warung_sembako-UMI-1.csv`.
 
 To change the set of merchants produced by `python generator.py`, edit the
-`DEFAULT_MERCHANTS` and `DEFAULT_MERCHANTS_WITH_SHOCK` lists near the bottom of
+`DEFAULT_MERCHANTS`, `DEFAULT_MERCHANTS_WITH_SHOCK` and `DEFAULT_MERCHANTS_DATA_COVERAGE` lists near the bottom of
 `generator.py`. The HTTP API serves the same lists as its presets, so a change shows up in
 both.
 
@@ -103,7 +104,7 @@ One CSV per merchant, one row per transaction:
 | `merchant_business_scale` | `UMI`, `UKE` or `UME` |
 | `business_type` | Generator business type key |
 | `archetype` | Ground-truth archetype |
-| `expected_decision` | The engine decision the merchant is expected to get: `eligible`, `manual_review` or `not_eligible` (see [Expected decision](#expected-decision)) |
+| `expected_decision` | The engine decision the merchant is expected to get: `eligible`, `manual_review`, `not_eligible` or `not_assessed` (see [Expected decision](#expected-decision)) |
 | `shock_date`, `shock_duration_days`, `shock_recovery` | Only present when a closure was applied |
 
 ```csv
@@ -144,7 +145,7 @@ Use `VENV=<dir> make ...` to point the Makefile at a different virtual environme
 | `GET /api/v1/health` | Liveness |
 | `GET /api/v1/catalog` | Every option for a custom merchant: archetypes, business types, scales, location types (with weekday/weekend multipliers), closure recoveries, defaults, plus `advanced_defaults` and `limits` for the advanced params |
 | `GET /api/v1/glossary?lang=id\|en` | What every request param means, in plain language (Indonesian by default), grouped into sections for a static help page: label, description, unit, default, min/max and the meaning of each choice |
-| `GET /api/v1/presets` | The 10 default merchants (`DEFAULT_MERCHANTS` + `DEFAULT_MERCHANTS_WITH_SHOCK`), with stable ids such as `steady-warung_sembako-UMI-1` and `seasonal-fried_chicken_stall-UMI-3-shock` |
+| `GET /api/v1/presets` | The 11 default merchants (the three `DEFAULT_MERCHANTS` lists), with stable ids such as `steady-warung_sembako-UMI-1` and `seasonal-fried_chicken_stall-UMI-3-shock` |
 | `POST /api/v1/datasets` | Generate a merchant: `{"preset_id": "..."}` or `{"params": {archetype, business_type, scale, location_type, days, start_date, seed, shock: {date, duration_days, recovery}}}`. Returns 201 with the dataset |
 | `POST /api/v1/datasets/custom` | Generate a merchant from `{"general": {...}, "advanced": {...}}`: the general params above (without seed) plus optional advanced overrides. Returns 201 with the same dataset shape |
 | `GET /api/v1/datasets/{id}` | The dataset: `merchant_id`, `params`, `expected_decision`, `summary`, `suggested_profile`, `advanced` (null unless created through `/datasets/custom`) |
@@ -382,7 +383,7 @@ accuracy.
 ### Expected decision
 
 `expected_decision` is the decision the scoring engine is expected to give: `eligible`,
-`manual_review` or `not_eligible`, the same three values the engine returns. The FE shows it on
+`manual_review`, `not_eligible` or `not_assessed`, the same four values the engine returns. The FE shows it on
 the preset cards as a prediction.
 
 - It starts from the archetype (table above). `declining` is `manual_review`, not
@@ -391,9 +392,10 @@ the preset cards as a prediction.
 - A closure with recovery `none` turns `eligible` into `manual_review`. The merchant has no
   recent transactions: the engine's continuity rule fails, and its `recent_activity` rule keeps
   the merchant out of the eligible category whatever the score.
+- Fewer than 180 days of data makes it `not_assessed`: the engine needs 6 months of history.
 - A custom `pattern` makes it `unknown` (API only).
 
-`tests/test_api.py` fixes the expected decision of all 10 presets, checked by hand against the
+`tests/test_api.py` fixes the expected decision of all 11 presets, checked by hand against the
 engine. If the presets or the engine's rules change, re-score the presets and update that table.
 
 ## Limitations
@@ -402,7 +404,7 @@ engine. If the presets or the engine's rules change, re-score the presets and up
   Indonesia aggregate figures. That refinement is still open (see `archetypes.md`).
 - `rrn` values are seeded random 12-digit placeholders, not real reference numbers. With a
   seed the whole CSV is reproducible; without one, every run differs.
-- `expected_decision` is a rule of thumb (archetype + closure recovery), checked against the
+- `expected_decision` is a rule of thumb (archetype + closure recovery + length of history), checked against the
   engine for the presets only. Custom parameters, such as a long closure with partial recovery,
   can land in another band than predicted.
 - The `seasonal` archetype's default peak date is fixed at 2025-03-31. Override it per request

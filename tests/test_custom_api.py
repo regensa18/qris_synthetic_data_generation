@@ -45,7 +45,7 @@ def test_general_only_returns_same_dataset_shape():
     assert ds["advanced"] is None
     assert ds["preset_id"] is None
     assert ds["params"]["seed"] is None
-    assert ds["expected_decision"] == "eligible"
+    assert ds["expected_decision"] == "not_assessed"   # 120 days, the engine needs 180
     assert ds["summary"]["period_end"] == "2025-04-30"
     assert set(ds) == set(client.post("/api/v1/datasets", json={"params": GENERAL}).json())
 
@@ -159,7 +159,8 @@ def test_catalog_exposes_advanced_defaults_and_limits():
 
 
 def test_closure_without_reopening_expects_manual_review():
-    ds = create(general={**GENERAL, "shock": {"date": "2025-03-01", "duration_days": 5, "recovery": "none"}}).json()
+    general = {**GENERAL, "days": 365}
+    ds = create(general={**general, "shock": {"date": "2025-03-01", "duration_days": 5, "recovery": "none"}}).json()
     assert ds["expected_decision"] == "manual_review"
-    ds = create(general={**GENERAL, "shock": {"date": "2025-03-01", "duration_days": 5, "recovery": "full"}}).json()
+    ds = create(general={**general, "shock": {"date": "2025-03-01", "duration_days": 5, "recovery": "full"}}).json()
     assert ds["expected_decision"] == "eligible"

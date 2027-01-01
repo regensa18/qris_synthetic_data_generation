@@ -39,9 +39,10 @@ def test_catalog_lists_every_option():
 
 def test_presets_mirror_generator_defaults():
     presets = client.get("/api/v1/presets").json()
-    assert len(presets) == 10
-    assert len({p["id"] for p in presets}) == 10
+    assert len(presets) == 11
+    assert len({p["id"] for p in presets}) == 11
     assert sum(p["group"] == "with_shock" for p in presets) == 3
+    assert sum(p["group"] == "data_coverage" for p in presets) == 1
     assert "steady-warung_sembako-UMI-1" in {p["id"] for p in presets}
 
 
@@ -58,7 +59,8 @@ ENGINE_DECISIONS = {
     "event_based-bazaar_vendor-UMI-7": "manual_review",        # 70, gaps fail; silent 38 days at the end
     "steady-warung_sembako-UMI-1-shock": "eligible",           # 100, full recovery
     "steady-coffee_shop-UKE-2-shock": "eligible",              # 83, partial recovery
-    "seasonal-fried_chicken_stall-UMI-3-shock": "manual_review",  # 70, never reopens: gaps fail, recent_activity blocks
+    "seasonal-fried_chicken_stall-UMI-3-shock": "manual_review",  # score held: sales stopped (engine TD-021)
+    "steady-warung_sembako-UMI-11": "not_assessed",            # 4 months of history, 6 needed
 }
 
 
@@ -105,6 +107,18 @@ def test_permanent_closure_keeps_period_end_as_suggested_as_of():
     s = ds["summary"]
     assert s["last_transaction_date"] < s["period_end"]
     assert s["suggested_as_of"] == s["period_end"]
+
+
+def test_short_history_preset():
+    ds = create({"preset_id": "steady-warung_sembako-UMI-11"}).json()
+    assert ds["expected_decision"] == "not_assessed"
+    assert ds["summary"]["total_days"] == 120
+    assert ds["summary"]["suggested_as_of"] == "2025-12-31"
+
+
+@pytest.mark.parametrize("days, expected", [(179, "not_assessed"), (180, "eligible")])
+def test_expected_decision_follows_the_engines_minimum_history(days, expected):
+    assert create({"params": {**CUSTOM, "days": days}}).json()["expected_decision"] == expected
 
 
 def test_custom_with_shock():

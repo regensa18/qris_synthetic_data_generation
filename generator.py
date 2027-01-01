@@ -31,17 +31,22 @@ ARCHETYPE_CONFIGS: dict[str, ArchetypeConfig] = {
 # The engine's decision for the default archetype, without a closure. Checked against the engine
 # (rule_based_v1) for every preset: declining (score 70) and volatile (60) land in manual review,
 # not "not eligible", because they still pass stability or irregularity checks.
-EXPECTED_DECISIONS = ("eligible", "manual_review", "not_eligible")
+EXPECTED_DECISIONS = ("eligible", "manual_review", "not_eligible", "not_assessed")
+# The engine does not assess less history than this (its minimum_observation_months, 6 x 30 days).
+MIN_ASSESSABLE_DAYS = 180
 EVENT_BASED_EXPECTED_DECISION = "manual_review"
 
 
-def expected_decision(archetype_name: str, shock_recovery: str | None = None) -> str:
-    """The engine decision a merchant is expected to get: eligible, manual_review or not_eligible.
+def expected_decision(archetype_name: str, shock_recovery: str | None = None, days: int | None = None) -> str:
+    """The engine decision a merchant is expected to get: eligible, manual_review, not_eligible,
+    or not_assessed when `days` is too short a history for the engine.
 
     shock_recovery is the closure's recovery, or None when there is no closure. A merchant that
     never reopens has no recent transactions, so the engine's recent_activity rule holds back
     approval whatever the score: the expected decision becomes manual_review.
     """
+    if days is not None and days < MIN_ASSESSABLE_DAYS:
+        return "not_assessed"
     if archetype_name == "event_based":
         base = EVENT_BASED_EXPECTED_DECISION
     else:
@@ -547,7 +552,8 @@ def generate_and_save_merchant(
             }
 
     has_shock = archetype_name != "event_based" and shock_date is not None and shock_duration_days is not None
-    result["expected_decision"] = expected_decision(archetype_name, shock_recovery if has_shock else None)
+    result["expected_decision"] = expected_decision(
+        archetype_name, shock_recovery if has_shock else None, days)
 
     merchant_id = merchant_id or f"SYN-{archetype_name}-{business_type}-{merchant_business_scale}-{seed}"
     tx_df = generate_transactions(
@@ -599,6 +605,13 @@ DEFAULT_MERCHANTS_WITH_SHOCK: list[dict[str, Any]] = [
          shock_date="2025-10-11", shock_duration_days=5,  shock_recovery="none",    **_YEAR_2025),
 ]
 
+# Merchants that show what the amount of data changes, not the sales pattern.
+DEFAULT_MERCHANTS_DATA_COVERAGE: list[dict[str, Any]] = [
+    # Healthy sales, but only 4 months of history: the engine gives no score at all.
+    dict(archetype_name="steady", business_type="warung_sembako", merchant_business_scale="UMI", location_type="residential",
+         seed=11, days=120, start_date="2025-09-03"),
+]
+
 
 if __name__ == "__main__":
     for config in DEFAULT_MERCHANTS:
@@ -607,4 +620,8 @@ if __name__ == "__main__":
 
     for config in DEFAULT_MERCHANTS_WITH_SHOCK:
         path = generate_and_save_merchant(output_dir="synthetic_merchants_with_shock", **config)
+        print(f"Wrote {path}")
+
+    for config in DEFAULT_MERCHANTS_DATA_COVERAGE:
+        path = generate_and_save_merchant(output_dir="synthetic_merchants_data_coverage", **config)
         print(f"Wrote {path}")
