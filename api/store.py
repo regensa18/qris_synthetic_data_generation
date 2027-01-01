@@ -36,6 +36,9 @@ def _to_generator_kwargs(params: dict[str, Any], advanced: dict[str, Any] | None
         shock_duration_days=shock["duration_days"] if shock else None,
         shock_recovery=shock["recovery"] if shock else "full",
     )
+    shift = params.get("app_shift")
+    if shift:
+        kwargs["app_shift"] = (shift["start_share_b"], shift["end_share_b"])
     if not advanced:
         return kwargs
 
@@ -71,6 +74,26 @@ def _to_generator_kwargs(params: dict[str, Any], advanced: dict[str, Any] | None
     return kwargs
 
 
+def _summary(df: pd.DataFrame, start: datetime.date, days: int) -> dict[str, Any]:
+    """Figures of these transactions over the generated period."""
+    dates = pd.to_datetime(df["date"])
+    active_days = int(dates.dt.date.nunique())
+    total_revenue = float(df["amount"].sum())
+    end = start + datetime.timedelta(days=days - 1)
+    return {
+        "rows": len(df),
+        "period_start": start,
+        "period_end": end,
+        "first_transaction_date": dates.min().date(),
+        "last_transaction_date": dates.max().date(),
+        "active_days": active_days,
+        "total_days": days,
+        "total_revenue": round(total_revenue, 2),
+        "avg_daily_revenue": round(total_revenue / active_days, 2),
+        "suggested_as_of": end,
+    }
+
+
 def create(params: dict[str, Any], preset_id: str | None = None,
            advanced: dict[str, Any] | None = None) -> dict[str, Any]:
     dataset_id = uuid.uuid4().hex
@@ -81,10 +104,6 @@ def create(params: dict[str, Any], preset_id: str | None = None,
         raise ValueError("The generated merchant has no transactions; adjust the parameters.")
 
     start = pd.Timestamp(params["start_date"]).date()
-    end = start + datetime.timedelta(days=params["days"] - 1)
-    dates = pd.to_datetime(df["date"])
-    active_days = int(dates.dt.date.nunique())
-    total_revenue = float(df["amount"].sum())
     biz = g.BUSINESS_TYPES[params["business_type"]]
 
     record = {
@@ -94,18 +113,9 @@ def create(params: dict[str, Any], preset_id: str | None = None,
         "params": params,
         "expected_decision": (CUSTOM_PATTERN_DECISION if advanced and advanced.get("pattern")
                               else catalog.expected_decision(params)),
-        "summary": {
-            "rows": len(df),
-            "period_start": start,
-            "period_end": end,
-            "first_transaction_date": dates.min().date(),
-            "last_transaction_date": dates.max().date(),
-            "active_days": active_days,
-            "total_days": params["days"],
-            "total_revenue": round(total_revenue, 2),
-            "avg_daily_revenue": round(total_revenue / active_days, 2),
-            "suggested_as_of": end,
-        },
+        "summary": _summary(df, start, params["days"]),
+        "apps": [{"key": key, "name": g.APPS[key], "summary": _summary(part, start, params["days"])}
+                 for key, part in df.groupby("app")] if "app" in df.columns else [],
         "suggested_profile": {
             "business_name": str(df["pop_name"].iloc[0]),
             "business_type": params["business_type"],
@@ -131,3 +141,9 @@ def read_rows(record: dict[str, Any], limit: int, offset: int) -> tuple[int, lis
     page = df.iloc[offset: offset + limit]
     rows = page.astype(object).where(page.notna(), None).to_dict(orient="records")
     return len(df), rows
+
+
+def app_csv(record: dict[str, Any], app: str) -> str:
+    """The export one payment app would give: only its own transactions, without the `app` column."""
+    df = pd.read_csv(record["_path"], dtype=str, keep_default_na=False)
+    return df[df["app"] == app].drop(columns="app").to_csv(index=False)

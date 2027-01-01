@@ -64,7 +64,7 @@ def archetype_keys() -> list[str]:
 def expected_decision(params: dict[str, Any]) -> str:
     """The engine decision these API params are expected to get (see generator.expected_decision)."""
     shock = params.get("shock")
-    return g.expected_decision(params["archetype"], shock["recovery"] if shock else None)
+    return g.expected_decision(params["archetype"], shock["recovery"] if shock else None, params["days"])
 
 
 def build_catalog() -> dict[str, Any]:
@@ -106,6 +106,8 @@ def to_params(cfg: dict[str, Any]) -> dict[str, Any]:
         "start_date": cfg["start_date"],
         "seed": cfg.get("seed"),
         "shock": shock,
+        "app_shift": ({"start_share_b": cfg["app_shift"][0], "end_share_b": cfg["app_shift"][1]}
+                      if cfg.get("app_shift") else None),
     }
 
 
@@ -121,5 +123,6 @@ def _preset(cfg: dict[str, Any], group: str) -> dict[str, Any]:
 PRESETS: list[dict[str, Any]] = (
     [_preset(c, "standard") for c in g.DEFAULT_MERCHANTS]
     + [_preset(c, "with_shock") for c in g.DEFAULT_MERCHANTS_WITH_SHOCK]
+    + [_preset(c, "data_coverage") for c in g.DEFAULT_MERCHANTS_DATA_COVERAGE]
 )
 PRESETS_BY_ID = {p["id"]: p for p in PRESETS}

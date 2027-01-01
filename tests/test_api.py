@@ -39,9 +39,10 @@ def test_catalog_lists_every_option():
 
 def test_presets_mirror_generator_defaults():
     presets = client.get("/api/v1/presets").json()
-    assert len(presets) == 10
-    assert len({p["id"] for p in presets}) == 10
+    assert len(presets) == 12
+    assert len({p["id"] for p in presets}) == 12
     assert sum(p["group"] == "with_shock" for p in presets) == 3
+    assert sum(p["group"] == "data_coverage" for p in presets) == 2
     assert "steady-warung_sembako-UMI-1" in {p["id"] for p in presets}
 
 
@@ -58,7 +59,9 @@ ENGINE_DECISIONS = {
     "event_based-bazaar_vendor-UMI-7": "manual_review",        # 70, gaps fail; silent 38 days at the end
     "steady-warung_sembako-UMI-1-shock": "eligible",           # 100, full recovery
     "steady-coffee_shop-UKE-2-shock": "eligible",              # 83, partial recovery
-    "seasonal-fried_chicken_stall-UMI-3-shock": "manual_review",  # 70, never reopens: gaps fail, recent_activity blocks
+    "seasonal-fried_chicken_stall-UMI-3-shock": "manual_review",  # score held: sales stopped (engine TD-021)
+    "steady-warung_sembako-UMI-11": "not_assessed",            # 4 months of history, 6 needed
+    "steady-warung_sembako-UKE-9": "eligible",                 # 100 combined; app A alone 15, app B alone 60
 }
 
 
@@ -105,6 +108,57 @@ def test_permanent_closure_keeps_period_end_as_suggested_as_of():
     s = ds["summary"]
     assert s["last_transaction_date"] < s["period_end"]
     assert s["suggested_as_of"] == s["period_end"]
+
+
+def test_short_history_preset():
+    ds = create({"preset_id": "steady-warung_sembako-UMI-11"}).json()
+    assert ds["expected_decision"] == "not_assessed"
+    assert ds["summary"]["total_days"] == 120
+    assert ds["summary"]["suggested_as_of"] == "2025-12-31"
+
+
+@pytest.mark.parametrize("days, expected", [(179, "not_assessed"), (180, "eligible")])
+def test_expected_decision_follows_the_engines_minimum_history(days, expected):
+    assert create({"params": {**CUSTOM, "days": days}}).json()["expected_decision"] == expected
+
+
+TWO_APPS = "steady-warung_sembako-UKE-9"
+
+
+def csv_rows(dataset_id, **params) -> pd.DataFrame:
+    r = client.get(f"/api/v1/datasets/{dataset_id}/csv", params=params)
+    assert r.status_code == 200
+    return pd.read_csv(io.BytesIO(r.content), dtype=str)
+
+
+def test_the_two_apps_add_up_to_the_merchant():
+    ds = create({"preset_id": TWO_APPS}).json()
+    whole, a, b = (csv_rows(ds["dataset_id"], **p) for p in ({}, {"app": "A"}, {"app": "B"}))
+    assert "app" not in a.columns and a["merchant_id"].unique().tolist() == b["merchant_id"].unique().tolist()
+    both = pd.concat([a, b]).sort_values("rrn").reset_index(drop=True)
+    pd.testing.assert_frame_equal(both, whole.drop(columns="app").sort_values("rrn").reset_index(drop=True))
+    assert [(x["key"], x["name"], x["summary"]["rows"]) for x in ds["apps"]] == [("A", "App A", len(a)), ("B", "App B", len(b))]
+    assert sum(x["summary"]["total_revenue"] for x in ds["apps"]) == pytest.approx(ds["summary"]["total_revenue"])
+
+
+def test_customers_move_from_app_a_to_app_b():
+    df = csv_rows(create({"preset_id": TWO_APPS}).json()["dataset_id"])
+    share_b = (df["app"] == "B").groupby(df["date"].str[:7]).mean()
+    assert share_b["2025-01"] == pytest.approx(0.31, abs=0.05)
+    assert share_b["2025-12"] == pytest.approx(0.64, abs=0.05)
+
+
+def test_apps_do_not_change_the_transactions():
+    shift = {"start_share_b": 0.3, "end_share_b": 0.65}
+    plain = csv_rows(create({"params": CUSTOM}).json()["dataset_id"])
+    apps = csv_rows(create({"params": {**CUSTOM, "app_shift": shift}}).json()["dataset_id"])
+    pd.testing.assert_frame_equal(plain, apps.drop(columns="app"))
+
+
+def test_one_app_merchants_have_no_app_exports():
+    ds = create({"preset_id": "steady-warung_sembako-UMI-1"}).json()
+    assert ds["apps"] == []
+    assert client.get(f"/api/v1/datasets/{ds['dataset_id']}/csv", params={"app": "A"}).status_code == 404
 
 
 def test_custom_with_shock():
